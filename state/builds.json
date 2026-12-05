@@ -845,5 +845,15 @@
     },
     "changes": [],
     "warnings": []
+  },
+  "2026-12-06": {
+    "built_at": "2026-12-05T23:16:34+00:00",
+    "counts": {
+      "apartment": 22,
+      "parking": 15,
+      "storage": 6
+    },
+    "changes": [],
+    "warnings": []
   }
 }
