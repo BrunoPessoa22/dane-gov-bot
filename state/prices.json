@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-09",
+  "updated": "2026-12-10",
   "units": {
     "apartment:1": {
       "price_total": "312777.00",
@@ -260,10 +260,10 @@
       "since_m2": "2025-09-11"
     },
     "apartment:44": {
-      "price_total": "273563.30",
-      "since_total": "2025-09-11",
-      "price_m2": "5990",
-      "since_m2": "2025-09-11"
+      "price_total": "310556.00",
+      "since_total": "2026-12-10",
+      "price_m2": "6800",
+      "since_m2": "2026-12-10"
     },
     "apartment:45": {
       "price_total": "389220.00",
@@ -272,10 +272,10 @@
       "since_m2": "2026-04-02"
     },
     "apartment:46": {
-      "price_total": "313560.00",
-      "since_total": "2026-04-02",
-      "price_m2": "6500",
-      "since_m2": "2026-04-02"
+      "price_total": "328032.00",
+      "since_total": "2026-12-10",
+      "price_m2": "6800",
+      "since_m2": "2026-12-10"
     },
     "apartment:47": {
       "price_total": "313560.00",
