@@ -145,3 +145,39 @@ def test_build_without_a_route_raises_the_fetch_error(monkeypatch) -> None:
     monkeypatch.setattr(cli, "portal_proxy", lambda: None)
     with pytest.raises(FetchError):
         cli._scrape_website()
+
+
+def test_the_route_fallback_never_logs_the_proxy_credentials(monkeypatch, caplog) -> None:
+    import logging
+
+    from danegov import cli
+    from danegov.egress import parse_proxy
+    from danegov.scrape import FetchError
+
+    calls = {"n": 0}
+
+    def fake_scrape(client):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise FetchError("cannot fetch https://site.test/: timed out")
+        return []
+
+    monkeypatch.setattr(cli, "scrape_units", fake_scrape)
+    monkeypatch.setattr(
+        cli, "portal_proxy", lambda: parse_proxy("http://alice:s3cr3t@pl.proxy.test:8080")
+    )
+    with caplog.at_level(logging.DEBUG):
+        cli._scrape_website()
+    text = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+    assert "pl.proxy.test" in text
+    assert "s3cr3t" not in text and "alice" not in text
+
+
+def test_fetch_refuses_zero_attempts() -> None:
+    import httpx
+
+    from danegov.scrape import fetch_pages
+
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as client:
+        with pytest.raises(ValueError):
+            fetch_pages(client, [_source()], attempts=0)

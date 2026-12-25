@@ -155,6 +155,8 @@ def fetch_pages(
     """GET each page once it answers; a timeout, a dropped connection, a 429 or a 5xx is retried with backoff
     (a GET is safe to repeat). The developer's site timed out from GitHub runners on 24-25 Dec 2026.
     """
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1")
     pages: dict[str, str] = {}
     for url in dict.fromkeys(s.page_url for s in sources):
         for attempt in range(1, attempts + 1):
