@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Callable, Iterable
 
 import httpx
@@ -130,14 +131,45 @@ def price_inconsistencies(units: Iterable[Unit]) -> list[str]:
     return problems
 
 
-def fetch_pages(client: httpx.Client, sources: Iterable[TableSource]) -> dict[str, str]:
+class FetchError(ScrapeError):
+    """The website could not be reached (as opposed to a page that was read but not understood)."""
+
+
+FETCH_ATTEMPTS = 3
+FETCH_BACKOFF_S = 10.0
+
+
+def _transient(exc: httpx.HTTPError) -> bool:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500 or exc.response.status_code == 429
+    return isinstance(exc, httpx.TransportError)
+
+
+def fetch_pages(
+    client: httpx.Client,
+    sources: Iterable[TableSource],
+    attempts: int = FETCH_ATTEMPTS,
+    backoff_s: float = FETCH_BACKOFF_S,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, str]:
+    """GET each page once it answers; a timeout, a dropped connection, a 429 or a 5xx is retried with backoff
+    (a GET is safe to repeat). The developer's site timed out from GitHub runners on 24-25 Dec 2026.
+    """
     pages: dict[str, str] = {}
     for url in dict.fromkeys(s.page_url for s in sources):
-        try:
-            response = client.get(url)
-            response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise ScrapeError(f"cannot fetch {url}: {exc}") from exc
+        for attempt in range(1, attempts + 1):
+            try:
+                response = client.get(url)
+                response.raise_for_status()
+                break
+            except httpx.HTTPError as exc:
+                if attempt == attempts or not _transient(exc):
+                    raise FetchError(f"cannot fetch {url}: {exc}") from exc
+                logger.warning(
+                    "website fetch failed, retrying",
+                    extra={"url": url, "attempt": attempt, "error": str(exc)},
+                )
+                sleep(backoff_s * attempt)
         pages[url] = response.text
     return pages
 
