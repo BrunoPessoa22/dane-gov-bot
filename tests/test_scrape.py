@@ -47,3 +47,137 @@ def test_duplicate_numbers_are_an_error() -> None:
     rows = [["Miejsce parkingowe", "Cena", "Status"]] + [["1", "50.000 PLN", "wolne"]] * 2
     with pytest.raises(ScrapeError, match="duplicate"):
         parse_units("parking", rows)
+
+
+def _source(url: str = "https://site.test/mieszkania/"):
+    from danegov.config import TableSource
+
+    return TableSource(kind="apartment", page_url=url, table_id=1)
+
+
+def test_fetch_retries_a_timeout_then_reads_the_page() -> None:
+    import httpx
+
+    from danegov.scrape import fetch_pages
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, text="<html>ok</html>")
+
+    waits: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        pages = fetch_pages(client, [_source()], attempts=3, backoff_s=1.0, sleep=waits.append)
+    assert pages == {"https://site.test/mieszkania/": "<html>ok</html>"}
+    assert calls["n"] == 3 and waits == [1.0, 2.0]
+
+
+def test_fetch_gives_up_after_the_attempts_with_a_fetch_error() -> None:
+    import httpx
+
+    from danegov.scrape import FetchError, fetch_pages
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(FetchError, match="cannot fetch https://site.test/mieszkania/"):
+            fetch_pages(client, [_source()], attempts=2, backoff_s=0, sleep=lambda s: None)
+
+
+def test_fetch_does_not_retry_a_404() -> None:
+    import httpx
+
+    from danegov.scrape import FetchError, fetch_pages
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(FetchError):
+            fetch_pages(client, [_source()], attempts=3, backoff_s=0, sleep=lambda s: None)
+    assert calls["n"] == 1
+
+
+def test_build_tries_the_polish_route_when_the_site_cannot_be_reached(monkeypatch) -> None:
+    from danegov import cli
+    from danegov.egress import parse_proxy
+    from danegov.scrape import FetchError
+
+    used: list[object] = []
+    calls = {"n": 0}
+
+    def fake_scrape(client):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise FetchError("cannot fetch https://site.test/: timed out")
+        return ["units"]
+
+    real_http = cli._http
+
+    def fake_http(proxy=None):
+        used.append(proxy.describe() if proxy else None)
+        return real_http(None)
+
+    monkeypatch.setattr(cli, "scrape_units", fake_scrape)
+    monkeypatch.setattr(cli, "_http", fake_http)
+    monkeypatch.setattr(
+        cli, "portal_proxy", lambda: parse_proxy("http://user:pw@pl.proxy.test:8080")
+    )
+    assert cli._scrape_website() == ["units"]
+    assert used == [None, "http://pl.proxy.test:8080"]
+
+
+def test_build_without_a_route_raises_the_fetch_error(monkeypatch) -> None:
+    from danegov import cli
+    from danegov.scrape import FetchError
+
+    def fake_scrape(client):
+        raise FetchError("cannot fetch https://site.test/: timed out")
+
+    monkeypatch.setattr(cli, "scrape_units", fake_scrape)
+    monkeypatch.setattr(cli, "portal_proxy", lambda: None)
+    with pytest.raises(FetchError):
+        cli._scrape_website()
+
+
+def test_the_route_fallback_never_logs_the_proxy_credentials(monkeypatch, caplog) -> None:
+    import logging
+
+    from danegov import cli
+    from danegov.egress import parse_proxy
+    from danegov.scrape import FetchError
+
+    calls = {"n": 0}
+
+    def fake_scrape(client):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise FetchError("cannot fetch https://site.test/: timed out")
+        return []
+
+    monkeypatch.setattr(cli, "scrape_units", fake_scrape)
+    monkeypatch.setattr(
+        cli, "portal_proxy", lambda: parse_proxy("http://alice:s3cr3t@pl.proxy.test:8080")
+    )
+    with caplog.at_level(logging.DEBUG):
+        cli._scrape_website()
+    text = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+    assert "pl.proxy.test" in text
+    assert "s3cr3t" not in text and "alice" not in text
+
+
+def test_fetch_refuses_zero_attempts() -> None:
+    import httpx
+
+    from danegov.scrape import fetch_pages
+
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as client:
+        with pytest.raises(ValueError):
+            fetch_pages(client, [_source()], attempts=0)

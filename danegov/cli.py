@@ -37,10 +37,10 @@ from danegov.build import build_csv, csv_filename, published_units, resource_tit
 from danegov.egress import PortalProxy, portal_proxy
 from danegov.harvester import build_xml, md5_hex, published_days
 from danegov.logs import setup_logging
-from danegov.models import DaneGovError
+from danegov.models import DaneGovError, Unit
 from danegov.notify import compose, send
 from danegov.portal import Portal, PortalError, PortalResource
-from danegov.scrape import price_inconsistencies, scrape_units
+from danegov.scrape import FetchError, price_inconsistencies, scrape_units
 from danegov.state import (
     PublishedDay,
     apply_prices,
@@ -91,6 +91,25 @@ def _http(proxy: PortalProxy | None = None) -> httpx.Client:
         follow_redirects=True,
         proxy=proxy.url if proxy else None,
     )
+
+
+def _scrape_website() -> list[Unit]:
+    """The developer's website, directly; when it cannot be reached and a Polish route is configured, once more
+    through that route (24-25 Dec 2026: the site timed out from GitHub runners while answering Polish addresses).
+    """
+    try:
+        with _http() as client:
+            return scrape_units(client)
+    except FetchError as exc:
+        proxy = portal_proxy()
+        if proxy is None:
+            raise
+        logger.warning(
+            "website unreachable directly, trying the Polish route",
+            extra={"error": str(exc), "via": proxy.describe()},
+        )
+        with _http(proxy) as client:
+            return scrape_units(client)
 
 
 def _portal_route() -> PortalProxy | None:
@@ -155,8 +174,7 @@ def cmd_build(args: argparse.Namespace, summary: dict[str, Any]) -> None:
         logger.info("today's file already built", extra={"file": csv_path.name})
         summary["built"] = False
     else:
-        with _http() as client:
-            units = scrape_units(client)
+        units = _scrape_website()
         warnings = price_inconsistencies(units)
         for warning in warnings:
             logger.warning("price inconsistency on website", extra={"detail": warning})

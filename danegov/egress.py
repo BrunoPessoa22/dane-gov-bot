@@ -3,8 +3,9 @@
 Since November 2026 dane.gov.pl (api, admin and www) only accepts connections
 from Polish IP addresses; everyone else gets a TCP timeout. GitHub runners are
 not in Poland, so the portal traffic can go through a proxy with a Polish exit,
-set in DANE_GOV_PROXY as a URL (http://user:password@host:port). The developer's
-website and Resend are reached directly.
+set in DANE_GOV_PROXY as a URL (http://user:password@host:port). Resend is reached
+directly; the developer's website too, unless it cannot be reached that way, in which
+case the build tries it once more through the same route (danegov/cli.py, Dec 2026).
 
 The URL carries credentials: only `describe()` may be logged.
 """
