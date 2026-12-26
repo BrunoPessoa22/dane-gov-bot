@@ -1061,6 +1061,17 @@
     "changes": [],
     "warnings": []
   },
+  "2026-12-25": {
+    "built_at": "2026-12-26T18:00:00+00:00",
+    "counts": {
+      "apartment": 22,
+      "parking": 15,
+      "storage": 6
+    },
+    "changes": [],
+    "warnings": [],
+    "note": "backfill: the 24 and 26 Dec files are byte-identical and no price changed on 25 or 26 Dec, so the 25 Dec file is the same content; the build failed that day (website timeouts, then the GitHub billing lock)"
+  },
   "2026-12-26": {
     "built_at": "2026-12-26T08:02:57+00:00",
     "counts": {
