@@ -3,7 +3,9 @@
     python -m danegov build          scrape the website, write today's CSV + XML + MD5
     python -m danegov plan           tell the workflow whether a browser is needed
     python -m danegov deliver        upload through the admin panel, or record the
-                                     harvester's import (never both for one day)
+                                     harvester's import (never both for one day);
+                                     builds today's file first when the build step
+                                     could not reach the website
     python -m danegov verify         check dane.gov.pl serves exactly today's CSV
     python -m danegov notify         e-mail the outcome
     python -m danegov seed-state     one-off: initial price history from data.csv
@@ -171,7 +173,8 @@ def cmd_build(args: argparse.Namespace, summary: dict[str, Any]) -> None:
 
     The developer's host sometimes refuses GitHub's runners for hours (24-25 and 27-28 Dec 2026) while it
     answers Polish addresses. In the daily workflow only the delivery steps hold the Polish route, so the
-    deliver step tries again with it, and fails the run when the website cannot be read that way either.
+    deliver step tries again with it, and fails the run when the website cannot be read that way either (a run
+    for an earlier day does not need the website and goes on with that day's file).
     A page that was read but not understood is not handed over: it stops the publication here.
     """
     try:
@@ -186,14 +189,23 @@ def cmd_build(args: argparse.Namespace, summary: dict[str, Any]) -> None:
         )
 
 
-def _build_today(summary: dict[str, Any], *, force: bool) -> None:
-    today = _today()
-    csv_path = config.CSV_DIR / csv_filename(today)
+def _report_on(summary: dict[str, Any], day: date) -> Path:
+    """Make the summary, and so the e-mail, about one day's file only; returns the path of that file."""
+    csv_path = config.CSV_DIR / csv_filename(day)
+    for key in ("built_at", "counts", "changes", "warnings"):
+        summary.pop(key, None)
     summary.update(
-        date=today.isoformat(),
+        date=day.isoformat(),
         csv_path=str(csv_path.relative_to(config.ROOT)),
         csv_url=f"{config.PAGES_BASE_URL}/csv/{csv_path.name}",
+        **_load_json(BUILDS_PATH).get(day.isoformat(), {}),
     )
+    return csv_path
+
+
+def _build_today(summary: dict[str, Any], *, force: bool) -> None:
+    today = _today()
+    csv_path = _report_on(summary, today)
     builds = _load_json(BUILDS_PATH)
     if csv_path.exists() and not force:
         logger.info("today's file already built", extra={"file": csv_path.name})
@@ -284,8 +296,8 @@ def cmd_deliver(args: argparse.Namespace, summary: dict[str, Any]) -> None:
     proxy = _portal_route()
     if today == _today() and "build_deferred" in summary:
         _build_today(summary, force=args.force)
+    csv_path = _report_on(summary, today)
     title = resource_title(today)
-    csv_path = config.CSV_DIR / csv_filename(today)
     mode = _delivery_mode()
     log = load_published(config.PUBLISHED_PATH)
     recorded = log.days.get(today)

@@ -154,6 +154,9 @@ def fetch_pages(
 ) -> dict[str, str]:
     """GET each page once it answers; a timeout, a dropped connection, a 429 or a 5xx is retried with backoff
     (a GET is safe to repeat). The developer's site timed out from GitHub runners on 24-25 Dec 2026.
+
+    A page without its closing </html> counts as a dropped connection: a proxy can end a page early with a 200,
+    and a table that lost its last rows can still be longer than MIN_ROWS.
     """
     if attempts < 1:
         raise ValueError("attempts must be at least 1")
@@ -163,6 +166,10 @@ def fetch_pages(
             try:
                 response = client.get(url)
                 response.raise_for_status()
+                if "</html>" not in response.text.lower():
+                    raise httpx.RemoteProtocolError(
+                        "the page was cut short", request=response.request
+                    )
                 break
             except httpx.HTTPError as exc:
                 if attempt == attempts or not _transient(exc):

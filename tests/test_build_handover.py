@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from contextlib import nullcontext
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -11,6 +11,7 @@ import pytest
 from danegov import cli, config
 from danegov.build import csv_filename
 from danegov.models import Unit
+from danegov.portal import PortalResource
 from danegov.scrape import FetchError, ScrapeError
 
 TODAY = date(2026, 12, 28)
@@ -87,6 +88,34 @@ def website(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Website]:
         return site
 
     return install
+
+
+@pytest.fixture
+def portal(monkeypatch: pytest.MonkeyPatch, uploads: list[tuple[str, bytes]]) -> None:
+    """dane.gov.pl serves the last upload back."""
+
+    class Portal:
+        def __init__(self, client: object) -> None:
+            pass
+
+        def resource(self, resource_id: str) -> PortalResource:
+            created = datetime(2026, 12, 28, tzinfo=timezone.utc)
+            return PortalResource(
+                id=resource_id, dataset_id="16658", title=uploads[-1][0], created=created
+            )
+
+        def download(self, resource_id: str) -> bytes:
+            return uploads[-1][1]
+
+    monkeypatch.setattr(cli, "Portal", Portal)
+
+
+def _email(outcome: str, capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
+    """(subject, text) of the e-mail this run would send."""
+    capsys.readouterr()
+    assert cli.main(["notify", "--outcome", outcome, "--dry-run"]) == 0
+    subject, _, text = capsys.readouterr().out.partition("\n\n")
+    return subject, text
 
 
 def _summary() -> dict:
@@ -228,3 +257,92 @@ def test_the_hand_over_never_logs_the_route_credentials(
     assert "pl.proxy.test" in out
     assert "s3cr3t" not in out and "alice" not in out
     assert "s3cr3t" not in config.SUMMARY_PATH.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("direct", ["out of reach", "answers"])
+def test_the_email_names_the_earlier_day_that_was_delivered(
+    workspace: Path,
+    uploads: list,
+    portal: None,
+    website: Callable[..., Website],
+    units: list[Unit],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    direct: str,
+) -> None:
+    """An "OK" for today, sent by a run that only delivered yesterday, would hide that today is missing."""
+    earlier = csv_filename(YESTERDAY)
+    (config.CSV_DIR / earlier).write_bytes(b"yesterday")
+    # No "changes" on record for that day: today's must not show up in their place.
+    built = {"counts": {"apartment": 7}, "warnings": ["checked yesterday"]}
+    cli._save_json(cli.BUILDS_PATH, {YESTERDAY.isoformat(): built})
+    website(direct=units if direct == "answers" else UNREACHABLE, routed=units)
+    monkeypatch.setenv("DANE_GOV_PROXY", "")
+    day = ["--day", YESTERDAY.isoformat()]
+
+    assert cli.main(["build"]) == 0
+    assert cli.main(["deliver", *day]) == 0
+    assert cli.main(["verify", *day]) == 0
+    subject, text = _email("success", capsys)
+
+    assert "OK" in subject and YESTERDAY.isoformat() in subject
+    assert TODAY.isoformat() not in subject + text and csv_filename(TODAY) not in text
+    assert earlier in text and "checked yesterday" in text
+    assert "(7 units on offer, 0 with a new price)" in text
+
+
+def test_the_email_after_a_handover_is_about_today(
+    workspace: Path,
+    uploads: list,
+    portal: None,
+    website: Callable[..., Website],
+    units: list[Unit],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    website(direct=UNREACHABLE, routed=units)
+    assert cli.main(["build"]) == 0
+    monkeypatch.setenv("DANE_GOV_PROXY", ROUTE)
+    assert cli.main(["deliver"]) == 0
+    assert cli.main(["verify"]) == 0
+    subject, text = _email("success", capsys)
+    assert "OK" in subject and TODAY.isoformat() in subject
+    assert csv_filename(TODAY) in text and "(0 units on offer" not in text
+
+
+@pytest.mark.parametrize("day", [TODAY, YESTERDAY])
+def test_the_failure_email_names_the_day_that_was_not_delivered(
+    workspace: Path,
+    uploads: list,
+    website: Callable[..., Website],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    day: date,
+) -> None:
+    (config.CSV_DIR / csv_filename(YESTERDAY)).write_bytes(b"yesterday")
+
+    def refuse(page: object, csv_path: Path, title: str) -> str:
+        raise ScrapeError("the portal refused the file")
+
+    monkeypatch.setattr(cli, "upload_csv", refuse)
+    website(direct=UNREACHABLE, routed=UNREACHABLE)
+    assert cli.main(["build"]) == 0
+    assert cli.main(["deliver", "--day", day.isoformat()]) == 1
+    subject, _ = _email("failure", capsys)
+    assert "OK" not in subject and day.isoformat() in subject
+
+
+def test_a_file_the_build_step_made_is_delivered_without_reading_the_website_again(
+    workspace: Path,
+    uploads: list,
+    website: Callable[..., Website],
+    units: list[Unit],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    site = website(direct=units, routed=UNREACHABLE)
+    assert cli.main(["build"]) == 0
+    monkeypatch.setenv("DANE_GOV_PROXY", ROUTE)
+    assert cli.main(["deliver", "--force"]) == 0
+    assert site.reads == ["direct"]
+    [(_, content)] = uploads
+    assert content == _today_file().read_bytes()
