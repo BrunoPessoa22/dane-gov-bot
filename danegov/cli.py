@@ -161,7 +161,32 @@ def cmd_seed_state(args: argparse.Namespace, summary: dict[str, Any]) -> None:
     logger.info("seeded price state", extra={"units": len(state.units), "source": args.source})
 
 
+def _in_workflow() -> bool:
+    """GitHub sets this in every step; the daily workflow is the only caller with a deliver step after the build."""
+    return os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+
+
 def cmd_build(args: argparse.Namespace, summary: dict[str, Any]) -> None:
+    """Build today's file, or hand the build to the deliver step when the website is out of reach.
+
+    The developer's host sometimes refuses GitHub's runners for hours (24-25 and 27-28 Dec 2026) while it
+    answers Polish addresses. In the daily workflow only the delivery steps hold the Polish route, so the
+    deliver step tries again with it, and fails the run when the website cannot be read that way either.
+    A page that was read but not understood is not handed over: it stops the publication here.
+    """
+    try:
+        _build_today(summary, force=args.force)
+    except FetchError as exc:
+        if portal_proxy() is not None or not _in_workflow():
+            raise
+        summary["build_deferred"] = str(exc)
+        logger.warning(
+            "website unreachable, handing the build to the deliver step",
+            extra={"error": str(exc)},
+        )
+
+
+def _build_today(summary: dict[str, Any], *, force: bool) -> None:
     today = _today()
     csv_path = config.CSV_DIR / csv_filename(today)
     summary.update(
@@ -170,7 +195,7 @@ def cmd_build(args: argparse.Namespace, summary: dict[str, Any]) -> None:
         csv_url=f"{config.PAGES_BASE_URL}/csv/{csv_path.name}",
     )
     builds = _load_json(BUILDS_PATH)
-    if csv_path.exists() and not args.force:
+    if csv_path.exists() and not force:
         logger.info("today's file already built", extra={"file": csv_path.name})
         summary["built"] = False
     else:
@@ -204,6 +229,7 @@ def cmd_build(args: argparse.Namespace, summary: dict[str, Any]) -> None:
     xml = build_xml(published_days(config.CSV_DIR), today)
     config.XML_PATH.write_bytes(xml)
     config.MD5_PATH.write_text(md5_hex(xml), encoding="ascii")
+    summary.pop("build_deferred", None)
 
 
 def _utc_on(day: date, hour: int) -> datetime:
@@ -256,6 +282,8 @@ def cmd_plan(args: argparse.Namespace, summary: dict[str, Any]) -> None:
 def cmd_deliver(args: argparse.Namespace, summary: dict[str, Any]) -> None:
     today = _day(args)
     proxy = _portal_route()
+    if today == _today() and "build_deferred" in summary:
+        _build_today(summary, force=args.force)
     title = resource_title(today)
     csv_path = config.CSV_DIR / csv_filename(today)
     mode = _delivery_mode()

@@ -106,8 +106,11 @@ stops the browser uploads.
 
 Since November 2026 dane.gov.pl (api, admin and www) only accepts connections from Polish IP
 addresses: from GitHub's runners every request times out. `DANE_GOV_PROXY` is a proxy URL with a
-Polish exit (`http://user:password@host:port`, password URL-encoded). Only the dane.gov.pl
-traffic (API checks and the browser upload) uses it; the website scrape and e-mails go direct.
+Polish exit (`http://user:password@host:port`, password URL-encoded). The dane.gov.pl traffic
+(API checks and the browser upload) uses it; e-mails go direct. The website is read directly too,
+but its host refuses GitHub's runners for hours at a time (24-25 and 27-28 December 2026). When
+that happens the build step leaves the day's file to the deliver step, which reads the website
+through this route; the run fails if that does not work either.
 Leave it unset to connect directly. To tell a geo-block from an outage, compare Polish and
 non-Polish nodes on check-host.net: a single request from abroad looks like the portal is down.
 
