@@ -139,6 +139,19 @@ def find_resource_id(page: Page, title: str) -> str | None:
     return None
 
 
+def _without_typed_text(exc: PlaywrightError, *typed: str) -> str:
+    """The browser's message without what was typed into the page.
+
+    The call log under the message repeats the text of a fill(), the password
+    included, and the message goes to the public run log and to the e-mail.
+    """
+    message = "\n".join(line for line in str(exc).splitlines() if "fill(" not in line)
+    for text in typed:
+        if text:
+            message = message.replace(text, "***")
+    return message
+
+
 @contextmanager
 def admin_session(
     email: str, password: str, headless: bool = True, proxy: PortalProxy | None = None
@@ -155,7 +168,8 @@ def admin_session(
             _open_admin_resources(page)
             yield page
         except PlaywrightError as exc:
-            raise UploadError(f"browser step failed at {page.url}: {exc}") from exc
+            reason = _without_typed_text(exc, password, email)
+            raise UploadError(f"browser step failed at {page.url}: {reason}") from None
         finally:
             browser.close()
 
