@@ -181,3 +181,26 @@ def test_fetch_refuses_zero_attempts() -> None:
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as client:
         with pytest.raises(ValueError):
             fetch_pages(client, [_source()], attempts=0)
+
+
+def test_a_page_cut_short_is_read_again_and_never_published() -> None:
+    """A proxy can end a page early with a 200: 45 of the 56 apartments would pass MIN_ROWS."""
+    import httpx
+
+    from danegov.scrape import FetchError, fetch_pages
+
+    answers = ["<html><table><tr><td>1</td></tr>", "<HTML>all of it</HTML>\n"]
+
+    def once(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=answers.pop(0))
+
+    with httpx.Client(transport=httpx.MockTransport(once)) as client:
+        pages = fetch_pages(client, [_source()], attempts=2, backoff_s=0, sleep=lambda s: None)
+    assert pages == {"https://site.test/mieszkania/": "<HTML>all of it</HTML>\n"}
+
+    def always(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html><table><tr><td>1</td></tr>")
+
+    with httpx.Client(transport=httpx.MockTransport(always)) as client:
+        with pytest.raises(FetchError, match="cut short"):
+            fetch_pages(client, [_source()], attempts=2, backoff_s=0, sleep=lambda s: None)
