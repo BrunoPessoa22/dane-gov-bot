@@ -332,6 +332,31 @@ def test_the_failure_email_names_the_day_that_was_not_delivered(
     assert "OK" not in subject and day.isoformat() in subject
 
 
+def test_an_earlier_day_that_fails_before_the_delivery_is_named_in_the_email(
+    workspace: Path,
+    website: Callable[..., Website],
+    units: list[Unit],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The browser is installed between plan and deliver; when that fails, no Python step runs any more."""
+    website(direct=units, routed=UNREACHABLE)
+    assert cli.main(["build"]) == 0
+    assert cli.main(["plan", "--day", YESTERDAY.isoformat()]) == 0
+    subject, text = _email("failure", capsys)
+    assert YESTERDAY.isoformat() in subject
+    assert TODAY.isoformat() not in subject + text.split("Następna")[0]
+
+
+def test_the_plan_step_keeps_todays_summary(
+    workspace: Path, website: Callable[..., Website], units: list[Unit]
+) -> None:
+    website(direct=units, routed=UNREACHABLE)
+    assert cli.main(["build"]) == 0
+    built = _summary()
+    assert cli.main(["plan"]) == 0
+    assert _summary() == built
+
+
 def test_a_file_the_build_step_made_is_delivered_without_reading_the_website_again(
     workspace: Path,
     uploads: list,

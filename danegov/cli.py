@@ -285,7 +285,9 @@ def decide_delivery(
 
 
 def cmd_plan(args: argparse.Namespace, summary: dict[str, Any]) -> None:
-    recorded = load_published(config.PUBLISHED_PATH).days.get(_day(args))
+    day = _day(args)
+    _report_on(summary, day)  # a failure after this step is about this day
+    recorded = load_published(config.PUBLISHED_PATH).days.get(day)
     browser = args.force or recorded is None
     _github_output(browser="true" if browser else "false")
     logger.info("plan", extra={"browser": browser, "recorded": recorded is not None})
